@@ -1,0 +1,63 @@
+name: Build Windows app
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install numpy sounddevice pyinstaller
+      - run: pyinstaller --onefile --name SoundCheck --icon SoundCheck.ico --collect-all _sounddevice_data mac_app.py
+      - name: Smoke test the built app (demo mode)
+        env:
+          SOUNDCHECK_NO_BROWSER: '1'
+          PYTHONIOENCODING: utf-8
+        run: |
+          printf '\nXR18\nn\n' | ./dist/SoundCheck.exe > run.log 2>&1 &
+          OK=0
+          for i in $(seq 1 40); do
+            curl -sf http://127.0.0.1:8765/api/devices > /dev/null && OK=1 && break
+            sleep 1
+          done
+          PAGE=$(curl -sf http://127.0.0.1:8765/ || true)
+          echo "$PAGE" | grep -q "Darren Morgan" || { echo "The page has no copyright. Old files in the repo?"; OK=0; }
+          echo "$PAGE" | grep -q "Monitor feedback assistant" || { echo "The page is the OLD version."; OK=0; }
+          curl -sf -X POST -H "X-Stagehand: 1" -d '{"strip":"ch01","target":"vocal"}' http://127.0.0.1:8765/api/live | grep -q '"levels"' || { echo "No level engine."; OK=0; }
+          taskkill //F //IM SoundCheck.exe || true
+          cat run.log
+          test "$OK" = 1
+      - name: Package
+        run: |
+          mkdir pkg
+          cp dist/SoundCheck.exe pkg/SoundCheck.exe
+          cp COPYRIGHT.txt pkg/COPYRIGHT.txt
+          cat > pkg/README-Windows.txt <<'EOT'
+          SOUND CHECK for Windows - version 1.0 (build 1). Built by Darren Morgan.
+          Copyright (c) 2026 Darren Morgan, PP Records UK. All rights reserved.
+
+          1. Copy SoundCheck.exe to your Desktop (or anywhere you like).
+          2. Double-click it. A black window opens and asks a few questions.
+          3. FIRST TIME ONLY, Windows may say "Windows protected your PC" (SmartScreen).
+             Click "More info", then "Run anyway". This appears because the app is not yet signed.
+          4. If Windows Defender Firewall asks, tick "Private networks" and click "Allow access".
+             Sound Check needs this to talk to your mixer and to show itself on an iPad.
+          5. Type find to search for your mixer, or its IP address, or mic to use a microphone,
+             or press Return for the demo. Your browser opens on Sound Check.
+          6. Keep the black window open. Closing it quits Sound Check.
+
+          Some antivirus programs wrongly warn about new, unsigned apps. If yours does, tell us:
+          info@pprecords.co.uk
+
+          Not affiliated with, or endorsed by, Behringer, Midas or Music Tribe.
+          Behringer, Midas and X Air are trademarks of their respective owners.
+          EOT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundCheck-Windows-build${{ github.run_number }}
+          path: pkg/*
+          if-no-files-found: error
